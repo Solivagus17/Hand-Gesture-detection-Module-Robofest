@@ -1,38 +1,47 @@
-# gesture_module/capture.py
-# ─────────────────────────────────────────────────────────────────────────────
-# Camera abstraction layer.
-# Swap CAMERA_SOURCE in config.py (0, 1, '/dev/video0', GStreamer string, etc.)
-# without touching any other module.
-# ─────────────────────────────────────────────────────────────────────────────
+"""
+Camera Capture Abstraction
+==========================
 
-import cv2
+Provides a robust abstraction layer over OpenCV's VideoCapture interface,
+supporting USB webcams, Luxonis OAK-D Lite video streams, V4L2 device nodes,
+and hardware-accelerated GStreamer pipelines.
+"""
+
 from typing import Optional
+import cv2
 import numpy as np
 
 
 class CameraCapture:
     """
-    Thin wrapper around cv2.VideoCapture.
+    Video capture wrapper providing safe lifecycle and frame acquisition.
+
+    Attributes:
+        _source (int | str): Camera index or device URI / GStreamer pipeline string.
+        _width (int): Requested frame capture width.
+        _height (int): Requested frame capture height.
+        _cap (cv2.VideoCapture | None): Internal OpenCV capture handle.
 
     Usage:
-        cam = CameraCapture(source=0, width=1280, height=720)
-        cam.open()
-        frame = cam.read_frame()   # returns BGR ndarray or None
-        cam.release()
+        >>> cam = CameraCapture(source=0, width=1280, height=720)
+        >>> cam.open()
+        >>> frame = cam.read_frame()  # Returns BGR np.ndarray or None
+        >>> cam.release()
 
-    Pi 5 note:
-        If using a CSI camera via libcamera, pass a GStreamer pipeline string:
-            source = (
-                "libcamerasrc ! video/x-raw,width=640,height=480,framerate=30/1 "
-                "! videoconvert ! appsink"
-            )
-        Set cv2.CAP_GSTREAMER as the backend in open().
+    Hardware Integration Notes:
+        - Luxonis OAK-D Lite: When operating in UVC / color-out mode, access via
+          device node (e.g., '/dev/video0') or index 0/1.
+        - Raspberry Pi Zero 2 W: For CSI camera streams via libcamera, pass a
+          GStreamer pipeline string (e.g. 'libcamerasrc ! video/x-raw,width=640,height=480 ! ...')
+          and select cv2.CAP_GSTREAMER backend in open().
     """
 
     def __init__(self, source: int | str, width: int, height: int) -> None:
         """
+        Initialize the camera capture configuration.
+
         Args:
-            source: Camera index (int) or device path / pipeline (str).
+            source: Camera device index (int) or file/pipeline path (str).
             width:  Requested capture width in pixels.
             height: Requested capture height in pixels.
         """
@@ -41,17 +50,21 @@ class CameraCapture:
         self._height = height
         self._cap: Optional[cv2.VideoCapture] = None
 
-    # ── Lifecycle ─────────────────────────────────────────────────────────────
+    # =========================================================================
+    # Lifecycle Management
+    # =========================================================================
 
     def open(self, backend: int = cv2.CAP_ANY) -> None:
         """
-        Open the camera.  Raises RuntimeError if the camera cannot be opened.
+        Initialize and open the video capture stream.
 
         Args:
-            backend: OpenCV backend flag.
-                     cv2.CAP_ANY  (default) — let OpenCV choose.
-                     cv2.CAP_GSTREAMER       — force GStreamer (Pi 5 CSI).
-                     cv2.CAP_V4L2            — force V4L2 (Pi 5 USB).
+            backend: OpenCV capture backend flag. Defaults to cv2.CAP_ANY.
+                     Options include cv2.CAP_GSTREAMER (for CSI/pipelines) and
+                     cv2.CAP_V4L2 (for Linux V4L2 devices / USB cameras).
+
+        Raises:
+            RuntimeError: If the video source cannot be opened or accessed.
         """
         self._cap = cv2.VideoCapture(self._source, backend)
         if not self._cap.isOpened():
@@ -59,9 +72,9 @@ class CameraCapture:
                 f"[CameraCapture] Cannot open camera source: {self._source!r}. "
                 "Check CAMERA_SOURCE in config.py."
             )
-        # Request the native resolution.  The camera may silently return a
-        # different resolution if it does not support the requested one —
-        # the preprocessor's downscale step handles the mismatch regardless.
+
+        # Request native stream resolution. If unsupported by the hardware,
+        # the camera driver defaults to nearest mode; preprocessor ensures consistency.
         self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._width)
         self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._height)
 
@@ -74,23 +87,31 @@ class CameraCapture:
         )
 
     def release(self) -> None:
-        """Release the camera and free resources."""
+        """Release camera resources and close active stream handles."""
         if self._cap is not None:
             self._cap.release()
             self._cap = None
 
     def is_open(self) -> bool:
-        """Return True if the camera is currently open."""
+        """
+        Check whether the capture device is currently active and open.
+
+        Returns:
+            bool: True if open and operational, False otherwise.
+        """
         return self._cap is not None and self._cap.isOpened()
 
-    # ── Frame Reading ─────────────────────────────────────────────────────────
+    # =========================================================================
+    # Frame Acquisition
+    # =========================================================================
 
     def read_frame(self) -> Optional[np.ndarray]:
         """
-        Read the next frame from the camera.
+        Acquire the latest raw frame from the video stream.
 
         Returns:
-            BGR ndarray (H × W × 3) on success, or None on failure / end of stream.
+            np.ndarray | None: BGR image frame (H x W x 3) with dtype uint8,
+                               or None if acquisition failed or stream ended.
         """
         if self._cap is None or not self._cap.isOpened():
             return None
@@ -99,7 +120,9 @@ class CameraCapture:
             return None
         return frame
 
-    # ── Context Manager Support ───────────────────────────────────────────────
+    # =========================================================================
+    # Context Manager Protocol
+    # =========================================================================
 
     def __enter__(self) -> "CameraCapture":
         self.open()
@@ -107,3 +130,4 @@ class CameraCapture:
 
     def __exit__(self, *_) -> None:
         self.release()
+

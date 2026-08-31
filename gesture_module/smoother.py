@@ -1,8 +1,13 @@
-# gesture_module/smoother.py
-# ─────────────────────────────────────────────────────────────────────────────
-# Temporal smoothing — confirms a gesture only after N consecutive identical
-# classifications.  Prevents jitter and single-frame false triggers.
-# ─────────────────────────────────────────────────────────────────────────────
+"""
+Temporal Smoothing & Gesture Confirmation
+=========================================
+
+Implements an N-frame circular consensus buffer to filter transient classification
+noise, hand movement jitter, and brief landmark detection glitches.
+
+Ensures strict consensus confirmation before emitting commands to autonomous drone
+flight-control callbacks.
+"""
 
 from collections import deque
 from .classifier import GESTURE_NONE
@@ -10,59 +15,68 @@ from .classifier import GESTURE_NONE
 
 class TemporalSmoother:
     """
-    Circular buffer that confirms a gesture only when all N recent frames agree.
+    Circular consensus buffer confirming gestures only upon strict N-frame agreement.
+
+    Attributes:
+        _window_size (int): Required consecutive identical frames (N).
+        _buffer (deque[str]): Fixed-capacity FIFO history buffer.
+        _confirmed (str): Current stable confirmed gesture state.
+        _streak (int): Count of consecutive frames matching current raw gesture.
+
+    Design Rationale (Strict Agreement vs. Majority Vote):
+        In autonomous drone control, false positive triggers are catastrophic (e.g.
+        an erroneous 'pause' or 'scan' during forward flight). Requiring 100% agreement
+        over N frames prioritizes correctness over raw reaction speed.
+
+    Latency Tradeoffs:
+        - Host Laptop (~30 fps, N=10): ~0.33s confirmation latency.
+        - Raspberry Pi Zero 2 W (~12 fps, N=8): ~0.67s confirmation latency.
 
     Usage:
-        smoother = TemporalSmoother(window_size=10)
-        smoother.update("forward")
-        confirmed = smoother.confirmed_gesture  # 'forward' or 'none'
-
-    Why all-agree rather than majority-vote?
-        Competition context: we prefer late-but-correct over fast-but-noisy.
-        A single stray frame of "pause" in a "forward" run should NOT trigger
-        a pause command.  All-agree is strict but appropriate here.
-
-    Latency note (assuming process-every-frame):
-        Laptop at ~30 fps  + N=10  → ~0.33 s to confirm
-        Pi 5   at ~12 fps  + N=8   → ~0.67 s to confirm
-        Adjust SMOOTHING_WINDOW_N in config.py for your acceptable lag.
+        >>> smoother = TemporalSmoother(window_size=10)
+        >>> smoother.update("forward")
+        >>> confirmed = smoother.confirmed_gesture  # Returns "forward" or "none"
     """
 
     def __init__(self, window_size: int) -> None:
         """
+        Initialize the temporal smoother buffer.
+
         Args:
-            window_size: Number of consecutive identical frames required to
-                         confirm a gesture (N).  Must be >= 1.
+            window_size: Required number of consecutive matching frames (N >= 1).
+
+        Raises:
+            ValueError: If window_size is less than 1.
         """
         if window_size < 1:
             raise ValueError(f"[TemporalSmoother] window_size must be >= 1, got {window_size}")
-        self._window_size = window_size
-        # Deque automatically discards oldest entries when full
+
+        self._window_size: int = window_size
         self._buffer: deque[str] = deque(maxlen=window_size)
         self._confirmed: str = GESTURE_NONE
-        self._streak: int = 0   # current consecutive-same-gesture run length
+        self._streak: int = 0
 
     def update(self, gesture: str) -> None:
         """
-        Add one frame's classification to the buffer.
+        Push the latest per-frame raw classification into the smoothing pipeline.
 
-        Internally tracks a streak count for efficiency — O(1) per update
-        without scanning the whole deque.
+        Maintains an internal streak counter for O(1) time complexity updates
+        without iterating over the deque history.
 
         Args:
-            gesture: Raw gesture string for this frame ('forward', 'none', etc.)
+            gesture: Raw gesture string for current frame ('forward', 'pause', etc.).
         """
-        # Update streak counter
+        # Step 1: Update consecutive gesture streak counter
         if self._buffer and self._buffer[-1] == gesture:
             self._streak += 1
         else:
-            self._streak = 1   # reset on any change
+            self._streak = 1  # Reset streak counter on gesture transition
 
+        # Step 2: Append to circular buffer
         self._buffer.append(gesture)
 
-        # Confirm only when:
-        #   (a) buffer is full (we have enough history), AND
-        #   (b) every entry in the buffer matches the current gesture
+        # Step 3: Evaluate consensus condition
+        # Confirm gesture only when buffer is full AND every frame is identical
         if len(self._buffer) == self._window_size and self._streak >= self._window_size:
             self._confirmed = gesture
         else:
@@ -71,25 +85,35 @@ class TemporalSmoother:
     @property
     def confirmed_gesture(self) -> str:
         """
-        The confirmed gesture after temporal filtering.
+        Retrieve the temporally smoothed and confirmed gesture label.
 
         Returns:
-            The gesture string if stable for N frames, otherwise 'none'.
+            str: Confirmed gesture identifier if stable for N frames, otherwise 'none'.
         """
         return self._confirmed
 
     @property
     def streak(self) -> int:
-        """Current consecutive-frame run length of the most recent gesture."""
+        """
+        Retrieve current consecutive frame count for the active gesture stream.
+
+        Returns:
+            int: Consecutive frame streak length.
+        """
         return self._streak
 
     @property
     def buffer_fill(self) -> int:
-        """How many frames are currently in the buffer (0 to window_size)."""
+        """
+        Retrieve number of active history samples currently held in buffer.
+
+        Returns:
+            int: Current buffer occupancy (0 to window_size).
+        """
         return len(self._buffer)
 
     def reset(self) -> None:
-        """Clear the buffer and reset confirmation state."""
+        """Clear all buffer history and reset confirmed state to GESTURE_NONE."""
         self._buffer.clear()
         self._confirmed = GESTURE_NONE
         self._streak = 0

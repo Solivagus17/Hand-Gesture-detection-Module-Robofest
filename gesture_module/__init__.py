@@ -1,6 +1,22 @@
-# gesture_module/__init__.py
-# Exposes the top-level API so callers can do:
-#   from gesture_module import GestureClassifier, LandmarkExtractor, etc.
+"""
+Gesture Recognition Module
+==========================
+
+Provides real-time hand gesture recognition for autonomous drone control.
+Exposes top-level pipeline abstractions including camera capture, frame
+preprocessing, landmark extraction via MediaPipe Tasks API, geometric
+gesture classification, and temporal smoothing.
+
+Example:
+    >>> from gesture_module import (
+    ...     CameraCapture,
+    ...     preprocess,
+    ...     LandmarkExtractor,
+    ...     GestureClassifier,
+    ...     TemporalSmoother,
+    ...     config,
+    ... )
+"""
 
 from .capture import CameraCapture
 from .preprocessor import preprocess
@@ -17,3 +33,4 @@ __all__ = [
     "TemporalSmoother",
     "config",
 ]
+

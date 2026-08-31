@@ -1,114 +1,132 @@
-# gesture_module/config.py
-# ─────────────────────────────────────────────────────────────────────────────
-# SINGLE SOURCE OF TRUTH for all tunable parameters.
-# mediapipe 1.0+ uses the Tasks API — requires a .task model file.
-# Run: python download_model.py  (once) to fetch the model.
-# Edit this file to tune the classifier without touching any other module.
-# ─────────────────────────────────────────────────────────────────────────────
+"""
+Pipeline Configuration & Threshold Parameters
+==============================================
 
-# ── Camera ───────────────────────────────────────────────────────────────────
-# Source for OpenCV VideoCapture:
-#   0 = default webcam (laptop)
-#   1 = second USB camera
-#   '/dev/video0' = explicit Pi 5 USB camera path
-#   'libcamera' or a GStreamer pipeline string = Pi 5 CSI camera
-# Path to the MediaPipe HandLandmarker model file (Tasks API, mediapipe 1.0+).
-# Download with: python download_model.py
+Single source of truth for all pipeline settings, input sources, inference
+resolutions, and geometric gesture classifier thresholds.
+
+All thresholds and runtime parameters can be modified here without changing
+any downstream modules.
+"""
+
 import os as _os
+
+# =============================================================================
+# 1. Model & Asset Configuration
+# =============================================================================
+
+# Path to the MediaPipe HandLandmarker model file (Tasks API format, float16).
+# Download one-time asset via: python download_model.py
 MODEL_PATH: str = _os.path.join(
-    _os.path.dirname(_os.path.dirname(__file__)),  # project root
+    _os.path.dirname(_os.path.dirname(__file__)),  # project root directory
     "models",
     "hand_landmarker.task",
 )
 
+# =============================================================================
+# 2. Camera & Ingestion Settings
+# =============================================================================
+
+# Camera source for cv2.VideoCapture:
+#   - 0: Default integrated webcam (e.g. laptop)
+#   - 1: Secondary external USB camera
+#   - '/dev/video0': Luxonis OAK-D Lite (UVC mode) or V4L2 device node
+#   - GStreamer pipeline string: Hardware-accelerated CSI/camera pipeline
 CAMERA_SOURCE: int = 0
 
-# Native capture resolution (what we ask the camera to deliver).
-# On Pi 5, lower this to 640×480 to reduce USB bandwidth if needed.
+# Native camera capture resolution (requested from device).
+# On resource-constrained edge boards like Raspberry Pi Zero 2 W, 640x480 or
+# 1280x720 can be used depending on USB bus and camera capabilities.
 CAMERA_WIDTH: int = 1280
 CAMERA_HEIGHT: int = 720
 
-# ── Working Resolution ────────────────────────────────────────────────────────
-# Frames are downscaled to this before MediaPipe runs.
-# Keeps CPU load consistent between laptop and Pi 5.
-# Pi 5 note: 320×320 gives ~12–15 fps; 256×256 gives ~18–20 fps.
-# Laptop note: either is fine at 30+ fps.
+# =============================================================================
+# 3. Processing & Inference Resolution
+# =============================================================================
+
+# Frames are downsampled to this working resolution prior to MediaPipe execution.
+# Keeps CPU utilization consistent across development laptops and embedded targets:
+#   - Laptop: 320x320 yields 30+ fps.
+#   - Raspberry Pi Zero 2 W: 320x320 yields ~12–15 fps; 256x256 yields ~18–20 fps.
 WORKING_WIDTH: int = 320
 WORKING_HEIGHT: int = 320
 
-# ── MediaPipe Hands ──────────────────────────────────────────────────────────
-MAX_HANDS: int = 1                     # Only track the primary gesturing hand
-MIN_DETECTION_CONFIDENCE: float = 0.6  # Raise to 0.75 for outdoor/bright light
-MIN_TRACKING_CONFIDENCE: float = 0.5   # Lower = more aggressive tracking recovery
+# =============================================================================
+# 4. MediaPipe HandLandmarker Parameters
+# =============================================================================
 
-# ── Temporal Smoothing ───────────────────────────────────────────────────────
-# A gesture must appear in ALL N consecutive frames before it is "confirmed".
-# Raise N to reduce false triggers; lower to reduce latency.
-# Pi 5 tip: at 12 fps, N=8 gives ~0.67s confirmation lag.
-# Laptop tip: at 30 fps, N=10 gives ~0.33s confirmation lag.
+MAX_HANDS: int = 1                     # Track primary gesturing hand only
+MIN_DETECTION_CONFIDENCE: float = 0.6  # Minimum detection score (raise in bright/outdoor setups)
+MIN_TRACKING_CONFIDENCE: float = 0.5   # Minimum tracking score for frame-to-frame continuity
+
+# =============================================================================
+# 5. Temporal Smoothing Parameters
+# =============================================================================
+
+# Number of consecutive identical classifications required to confirm a gesture.
+# Higher values eliminate false positives; lower values reduce confirmation lag.
+#   - Laptop (at ~30 fps): N=10 corresponds to ~0.33s confirmation latency.
+#   - Raspberry Pi Zero 2 W (at ~12 fps): N=8 corresponds to ~0.67s confirmation latency.
 SMOOTHING_WINDOW_N: int = 10
 
-# ── Gesture Classification Thresholds ────────────────────────────────────────
-# These are the primary levers for tuning. Use collect_samples.py to generate
-# CSVs, then inspect the feature distributions to set these boundaries.
+# =============================================================================
+# 6. Geometric Gesture Classification Thresholds
+# =============================================================================
+# Tuned via empirical distribution analysis using collect_samples.py CSV logs.
 
-# ── "forward" gesture — pointing (index only, pointing up) ─────────────────
-# "forward" is triggered by a pointing gesture:
-#
-#   index_curl < INDEX_POINT_THRESHOLD
-#       The index finger is clearly extended (curl ratio close to 0).
-#
-#   index_dominance > INDEX_DOMINANCE_THRESHOLD
-#       The index tip is significantly HIGHER in the image than the mean of
-#       the other three fingertips, normalised by hand size.  This is the
-#       primary discriminator.  It works at any palm orientation because it
-#       measures image-space Y positions, not 3D curl angles — so a palm-
-#       facing hand with fingers curled down still reads high dominance.
-#
-# Tune INDEX_POINT_THRESHOLD UP   if index is not being detected as extended.
-# Tune INDEX_DOMINANCE_THRESHOLD DOWN if the gesture is still not triggering.
-INDEX_POINT_THRESHOLD:    float = 0.45  # index curl BELOW this = extended
-INDEX_DOMINANCE_THRESHOLD: float = 0.60  # index tip this much above other tips (normalised)
+# -----------------------------------------------------------------------------
+# 6.1 FORWARD Gesture — Pointing (Index finger extended upwards)
+# -----------------------------------------------------------------------------
+# Classification Criteria:
+#   1. index_curl < INDEX_POINT_THRESHOLD:
+#      Index finger is fully extended (curl ratio close to 0).
+#   2. index_dominance > INDEX_DOMINANCE_THRESHOLD:
+#      Index tip is significantly higher in image coordinates than the mean
+#      height of middle, ring, and pinky tips, normalized by hand scale.
+#      Operates in 2D image space (Y-axis) and is invariant to palm rotation.
+INDEX_POINT_THRESHOLD: float = 0.45      # Index curl below this value indicates extension
+INDEX_DOMINANCE_THRESHOLD: float = 0.60  # Minimum vertical elevation over other fingertips
 
-# ── Fist / open-hand thresholds ───────────────────────────────────────────────
-# avg_curl > CURL_FIST_THRESHOLD  →  "pause" (closed fist)
-# avg_curl < CURL_OPEN_THRESHOLD  →  fingers considered extended
-# The gap between them is a dead-zone → "none" (protects scan gestures from
-# being triggered by sloppy fists or half-open hands).
-#
-# Lowered from 0.60 to 0.50:  real fists often don't reach 0.60 in 2D because
-# a knuckle-toward-camera fist has foreshortened TIP→MCP distances.
-CURL_FIST_THRESHOLD: float = 0.50   # Above this = fist
-CURL_OPEN_THRESHOLD: float = 0.35   # Below this = all fingers open/extended
+# -----------------------------------------------------------------------------
+# 6.2 PAUSE Gesture & Hand Closure (Fist vs Open Hand)
+# -----------------------------------------------------------------------------
+# Classification Criteria:
+#   - avg_curl > CURL_FIST_THRESHOLD: Closed fist -> triggers "pause".
+#   - avg_curl < CURL_OPEN_THRESHOLD: Open hand -> qualifies for scan evaluation.
+#   - CURL_OPEN_THRESHOLD <= avg_curl <= CURL_FIST_THRESHOLD:
+#     Ambiguous transition dead-zone -> outputs "none" to guard against false triggers.
+CURL_FIST_THRESHOLD: float = 0.50  # Average curl across fingers above this indicates fist
+CURL_OPEN_THRESHOLD: float = 0.35  # Average curl below this indicates extended fingers
 
-# ── Palm Normal (dorsal vs palmar) ────────────────────────────────────────────
-# palm_normal_z * handedness_sign:
-#   > +PALMAR_THRESHOLD  → palmar side toward camera  (scan_left)
-#   < -DORSAL_THRESHOLD  → dorsal/back of hand toward camera (scan_right)
-#   In between           → edge angle → "none"
+# -----------------------------------------------------------------------------
+# 6.3 Palm Normal Vector (Dorsal vs Palmar Orientation)
+# -----------------------------------------------------------------------------
+# Evaluated via signed Z-component of palm normal vector (cross-product of wrist-MCP):
+#   - palm_normal_z > +PALMAR_THRESHOLD: Palm facing toward camera.
+#   - palm_normal_z < -DORSAL_THRESHOLD: Dorsal (back of hand) facing toward camera.
+#   - Intermediate values indicate edge-on/profile orientations -> outputs "none".
 PALMAR_THRESHOLD: float = 0.20
 DORSAL_THRESHOLD: float = 0.20
 
-# ── Finger Spread ────────────────────────────────────────────────────────────
-# Split into two thresholds so scan_right and scan_left can be tuned
-# independently — they were previously both gated by a single value which
-# forced a tradeoff.
-#
-# SPREAD_SCANRIGHT: dorsal hand + spread BELOW this = scan_right.
-#   Raised to 0.30 because a natural dorsal open hand reads ~0.23 at rest.
-#
-# SPREAD_SCANLEFT: palmar hand + spread ABOVE this = scan_left.
-#   Kept at 0.22 — an open spread palm easily exceeds this.
-SPREAD_SCANRIGHT: float = 0.30   # dorsal  — fingers together if BELOW this
-SPREAD_SCANLEFT:  float = 0.22   # palmar  — fingers spread   if ABOVE this
+# -----------------------------------------------------------------------------
+# 6.4 Finger Spread Scores (SCAN_RIGHT vs SCAN_LEFT)
+# -----------------------------------------------------------------------------
+# Normalized mean distance between adjacent fingertips:
+#   - SPREAD_SCANRIGHT: Dorsal orientation with spread BELOW this -> "scan_right" (fingers together).
+#   - SPREAD_SCANLEFT:  Palmar orientation with spread ABOVE this -> "scan_left" (fingers spread).
+SPREAD_SCANRIGHT: float = 0.30   # Dorsal: fingers closed/parallel
+SPREAD_SCANLEFT: float = 0.22    # Palmar: fingers spread apart
 
-# ── Debug Mode ───────────────────────────────────────────────────────────────
-# Set True to display landmark overlay, feature values, gesture labels.
-# Set False for competition deployment on Pi 5 (saves ~20% CPU).
+# =============================================================================
+# 7. Runtime & Performance Optimization
+# =============================================================================
+
+# Enable OpenCV graphical telemetry and visual feedback overlay.
+# Set to False in production on Raspberry Pi Zero 2 W to save ~20% CPU overhead.
 DEBUG_MODE: bool = True
 
-# ── Frame-skip Optimization (Pi 5) ───────────────────────────────────────────
-# Run MediaPipe only every Nth frame to save CPU.
-# 1 = process every frame (laptop default)
-# 2 = process every other frame (Pi 5 recommended if fps < 10)
+# Frame skipping stride for inference:
+#   - 1: Execute MediaPipe inference on every frame (standard laptop mode).
+#   - 2: Execute MediaPipe on every 2nd frame (recommended for Raspberry Pi Zero 2 W).
 FRAME_SKIP: int = 1
+

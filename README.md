@@ -1,6 +1,6 @@
 # Hand Gesture Recognition Module — Robofest Gujarat 6.0
 
-Real-time hand gesture detection pipeline for autonomous drone control, built for **Robofest Gujarat 6.0**. Recognises four discrete commands from a webcam or Pi 5 camera feed at 29–30 fps using MediaPipe's Hand Landmarker (Tasks API) and a purely geometric, training-free classifier.
+Real-time hand gesture detection pipeline for autonomous drone control, built for **Robofest Gujarat 6.0**. Recognises four discrete commands from a webcam or Luxonis OAK-D Lite feed at 29–30 fps using MediaPipe's Hand Landmarker (Tasks API) and a purely geometric, training-free classifier.
 
 ---
 
@@ -109,8 +109,8 @@ The `TemporalSmoother` uses a **circular buffer of length N** (default `N=10`). 
 
 ```
 Latency:
-  Laptop  ~30 fps,  N=10  →  ~0.33 s to confirm
-  Pi 5    ~12 fps,  N=8   →  ~0.67 s to confirm
+  Laptop                 ~30 fps,  N=10  →  ~0.33 s to confirm
+  Raspberry Pi Zero 2 W  ~12 fps,  N=8   →  ~0.67 s to confirm
 ```
 
 Adjust `SMOOTHING_WINDOW_N` in `config.py`.
@@ -191,7 +191,7 @@ All tunable parameters live in [`gesture_module/config.py`](gesture_module/confi
 | `MIN_DETECTION_CONFIDENCE` | `0.6` | MediaPipe detection threshold |
 | `MIN_TRACKING_CONFIDENCE` | `0.5` | MediaPipe tracking threshold |
 | `SMOOTHING_WINDOW_N` | `10` | Consecutive frames to confirm a gesture |
-| `FRAME_SKIP` | `1` | Run MediaPipe every Nth frame (set to 2 on Pi 5) |
+| `FRAME_SKIP` | `1` | Run MediaPipe every Nth frame (set to 2 on Raspberry Pi Zero 2 W) |
 | `INDEX_POINT_THRESHOLD` | `0.45` | Max index curl to count as extended |
 | `INDEX_DOMINANCE_THRESHOLD` | `0.60` | Min index height dominance for FORWARD |
 | `CURL_FIST_THRESHOLD` | `0.50` | Min avg curl to classify as PAUSE |
@@ -221,10 +221,10 @@ def on_gesture_confirmed(gesture: str) -> None:
 
 ---
 
-## Raspberry Pi 5 Notes
+## Raspberry Pi Zero 2 W Notes
 
 - Set `WORKING_WIDTH/HEIGHT` to `256×256` for ~18–20 fps.
 - Set `FRAME_SKIP = 2` to halve MediaPipe CPU usage while keeping display smooth.
 - Use `--no-debug` to save ~20% CPU.
-- Set `CAMERA_SOURCE = '/dev/video0'` for USB camera, or a GStreamer pipeline string for CSI.
+- Set `CAMERA_SOURCE = '/dev/video0'` for Luxonis OAK-D Lite / USB camera, or a GStreamer pipeline string for CSI.
 - Adjust `SMOOTHING_WINDOW_N` down to `6–8` to compensate for lower fps confirmation latency.
