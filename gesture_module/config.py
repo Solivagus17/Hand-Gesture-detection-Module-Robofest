@@ -74,6 +74,10 @@ SMOOTHING_WINDOW_N: int = 10
 # =============================================================================
 # Tuned via empirical distribution analysis using collect_samples.py CSV logs.
 
+# When True, only "forward" is recognized; all other gestures return "none".
+# Set False to re-enable pause, scan_right, and scan_left classification.
+ONLY_FORWARD: bool = True
+
 # -----------------------------------------------------------------------------
 # 6.1 FORWARD Gesture — Pointing (Index finger extended upwards)
 # -----------------------------------------------------------------------------

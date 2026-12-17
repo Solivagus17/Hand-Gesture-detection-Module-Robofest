@@ -335,6 +335,11 @@ class GestureClassifier:
         ):
             return GESTURE_FORWARD, features
 
+        # Dismiss all non-forward gestures when ONLY_FORWARD is enabled,
+        # keeping the remaining branches intact in code.
+        if config.ONLY_FORWARD:
+            return GESTURE_NONE, features
+
         # Step 2: CLOSED FIST Gesture (Pause)
         # Conditions: High mean curl across all primary fingers.
         if avg_curl > config.CURL_FIST_THRESHOLD:
